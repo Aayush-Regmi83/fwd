@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>E-Waste Recycler - Sustainable Collection System</title>
+
+    <link rel="stylesheet" href="/code.css" />
+    <!-- <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script> -->
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <div class="logo">
+                <img src="ewaste.webp" alt="Ewaste_Logo" class="image">
+                <i class="fas fa-recycle"></i> E-Waste Recycler
+            </div>
+            <ul class="nav-menu">
+                <li><a href="#home">Home</a></li>
+                <li><a href="#about">About</a></li>
+            </ul>
+            <div class="hamburger">
+                <span></span>
+                <span></span>
+                <span></span>
+            </div>
+        </div>
+    </nav>
+
+    <section id="schedule" class="schedule-section">
+        <h2>Login</h2>
+        <form id="login" class="form" action="/login" method="post">
+            <input type="text" placeholder="Full Name" required name="name">
+            <input type="email" placeholder="Email" required name="email">
+            <input type="number" placeholder="Phone" required name="phone">
+            <button type="submit">Login</button>
+        </form>
+    </section>
+
+
+    <footer>
+        <p>&copy; 2023 E-Waste Recycler. All rights reserved. | <a href="#">Privacy Policy</a></p>
+    </footer>
+
+    <script src="/code.js"></script>
+</body>
+</html>

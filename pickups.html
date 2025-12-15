@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Your Scheduled Pickups</title>
+    <link rel="stylesheet" href="/code.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <div class="logo">
+                <img src="ewaste.webp" alt="Ewaste_Logo" class="image">
+                E-Waste Recycler
+            </div>
+        </div>
+    </nav>
+
+    <section style="padding-top:130px; max-width:1200px; margin:0 auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1rem;">
+            <div>
+                <h2 style="margin:0">Your Scheduled Pickups</h2>
+                <div style="color:#666; font-size:0.95rem; margin-top:6px;">Status updates automatically when scheduled time passes.</div>
+            </div>
+            <div style="margin-left:auto">
+                <a href="/home.html" class="cta-link"><button style="background:#228B22;color:#fff;padding:8px 12px;border-radius:6px;border:none;">Back to Home</button></a>
+            </div>
+        </div>
+
+        <div class="pickups-grid">
+            <div class="pickup-list" id="pickupsList" aria-live="polite"></div>
+            <div>
+                <div id="pickupsMap" class="pickup-map"></div>
+            </div>
+        </div>
+    </section>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+    (async function(){
+        const params = new URLSearchParams(window.location.search);
+        const paramUserId = params.get('userId');
+        const created = params.get('created');
+        // cookie fallback
+        function getCookie(name) { const v = `; ${document.cookie}`; const parts = v.split(`; ${name}=`); if (parts.length === 2) return parts.pop().split(';').shift(); }
+        const userId = paramUserId || getCookie('userId');
+        if (!userId) {
+            document.getElementById('pickupsList').innerHTML = 'No user provided. <a href="/">Go to Login</a> or return to <a href="/home.html">Home</a>.';
+            return;
+        }
+
+        // show success banner if just created
+        if (created === '1') {
+            const banner = document.createElement('div');
+            banner.style.background = '#e6ffed';
+            banner.style.border = '1px solid #b7f2c9';
+            banner.style.padding = '10px';
+            banner.style.borderRadius = '6px';
+            banner.style.marginBottom = '12px';
+            banner.innerText = 'Pickup scheduled successfully! Points are awarded when the pickup is completed.';
+            document.querySelector('section').insertBefore(banner, document.getElementById('pickupsList'));
+        }
+
+        // If we have a created pickupId, fetch its full details and show a highlighted banner
+        const pickupId = params.get('pickupId');
+        if (pickupId) {
+            try {
+                const r = await fetch(`/pickup/${pickupId}`);
+                if (r.ok) {
+                    const np = await r.json();
+                    const banner = document.createElement('div');
+                    banner.style.background = '#fff9e6';
+                    banner.style.border = '1px solid #ffd699';
+                    banner.style.padding = '12px';
+                    banner.style.borderRadius = '8px';
+                    banner.style.marginBottom = '12px';
+                    banner.innerHTML = `<strong>Scheduled:</strong> ${escapeHtml(np.device || 'Item')} · ${escapeHtml(np.name || '')} <span style="display:block;color:#666;margin-top:6px">Preferred: ${np.preferredDate ? new Date(np.preferredDate).toLocaleString() : 'Any'} ${np.preferredTime || ''}</span>`;
+                    const viewBtn = document.createElement('button');
+                    viewBtn.textContent = 'View in list';
+                    viewBtn.style.marginLeft = '12px';
+                    viewBtn.style.padding = '6px 10px';
+                    viewBtn.style.border = 'none';
+                    viewBtn.style.background = '#0a8a2f';
+                    viewBtn.style.color = 'white';
+                    viewBtn.style.borderRadius = '6px';
+                    viewBtn.style.cursor = 'pointer';
+                    viewBtn.addEventListener('click', () => {
+                        const el = document.getElementById('pickup-' + pickupId);
+                        if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.style.boxShadow = '0 0 0 3px rgba(10,138,47,0.12)'; setTimeout(()=>el.style.boxShadow='none', 3000); }
+                    });
+                    banner.appendChild(viewBtn);
+                    document.querySelector('section').insertBefore(banner, document.getElementById('pickupsList'));
+                }
+            } catch (err) {
+                console.warn('Failed to load created pickup', err);
+            }
+        }
+        // update 'Back to Home' with user context when available
+        const backLink = document.querySelector('a[href="/home.html"]');
+        if (backLink) backLink.href = `/home.html?userId=${userId}`;
+        // init map
+        const map = L.map('pickupsMap').setView([20.5937,78.9629],5);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{maxZoom:19}).addTo(map);
+
+        const listEl = document.getElementById('pickupsList');
+        listEl.innerHTML = '<div style="padding:1rem; color:#666">Loading your pickups…</div>';
+
+        // Primary fetch: get pickups directly
+        const res = await fetch(`/pickups/user/${userId}`, { cache: 'no-store' });
+        let pickups = [];
+        if (res.ok) {
+            try { pickups = await res.json(); } catch(e) { pickups = []; }
+        }
+
+        // If result empty, try to fetch user's pickup IDs and retrieve them individually (fallback)
+        if ((!pickups || pickups.length === 0)) {
+            try {
+                const ur = await fetch(`/user/${userId}`, { cache: 'no-store' });
+                if (ur.ok) {
+                    const u = await ur.json();
+                    const ids = (u.pickAdrs || []).slice().reverse(); // get most-recent first
+                    const loaded = [];
+                    for (const id of ids) {
+                        try {
+                            const pr = await fetch(`/pickup/${id}`, { cache: 'no-store' });
+                            if (pr.ok) {
+                                loaded.push(await pr.json());
+                            }
+                        } catch (e) { /* ignore individual fetch errors */ }
+                    }
+                    if (loaded.length) pickups = loaded;
+                }
+            } catch (err) {
+                console.warn('Fallback pickup load failed', err);
+            }
+        }
+
+        // If still empty, but we have a pickupId param, include that pickup directly
+        if ((!pickups || pickups.length === 0) && pickupId) {
+            try {
+                const r2 = await fetch(`/pickup/${pickupId}`, { cache: 'no-store' });
+                if (r2.ok) pickups = [await r2.json()];
+            } catch (err) {
+                console.warn('Could not fetch created pickup', err);
+            }
+        }
+
+        if (!pickups || !pickups.length) {
+            listEl.innerHTML = '<em>No scheduled pickups yet.</em>';
+            return;
+        }
+
+        // normalize and sort by createdAt desc
+        pickups = pickups.map(p => ({ ...p, createdAt: new Date(p.createdAt || Date.now()) })).sort((a,b) => b.createdAt - a.createdAt);
+
+        // clear list for rendering
+        listEl.innerHTML = '';
+
+
+        const markers = [];
+
+        function escapeHtml(s) {
+            if (!s) return '';
+            return String(s).replace(/[&<>"']/g, function (c) {
+                return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"})[c];
+            });
+        }
+
+        pickups.forEach(p => {
+            const card = document.createElement('div');
+            card.className = 'pickup-card';
+            // set id so we can scroll to it if needed
+            card.id = 'pickup-' + (p._id || p.id || '');
+            // visually highlight the newly created pickup if present in URL
+            if (pickupId && (p._id === pickupId || String(p._id) === String(pickupId))) {
+                card.classList.add('highlighted-card');
+            }
+
+            const left = document.createElement('div');
+            left.className = 'pickup-left';
+
+            const title = document.createElement('div');
+            title.className = 'pickup-title';
+            title.innerHTML = `
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="vertical-align:middle; margin-right:8px;" xmlns="http://www.w3.org/2000/svg"><path d="M12 2l2 4 4 .5-3 2 1 4-4-2-4 2 1-4-3-2 4-.5 2-4z" fill="#0a6e2a"></path></svg>
+                ${escapeHtml(p.device || 'Item')} × ${p.quantity || 1} <span style="color:#666; font-weight:600; font-size:0.95rem; margin-left:8px">${escapeHtml(p.name || '')}</span>`;
+            left.appendChild(title);
+
+            const meta = document.createElement('div');
+            meta.className = 'pickup-meta';
+            meta.innerHTML = `
+                <div><strong>Contact:</strong> ${escapeHtml(p.contactName || '')} · ${escapeHtml(p.contactPhone || '')}</div>
+                <div><strong>Address:</strong> ${escapeHtml(p.name || '')}</div>
+                <div><strong>Brand/Model:</strong> ${escapeHtml(p.brand || '')} · <strong>Condition:</strong> ${escapeHtml(p.condition || '')}</div>
+                <div><strong>Qty:</strong> ${p.quantity || 1} · <strong>Weight:</strong> ${p.weight || '—'} kg</div>
+                <div><strong>Preferred:</strong> ${p.preferredDate ? new Date(p.preferredDate).toLocaleDateString() : 'Any'} ${p.preferredTime || ''}</div>
+                <div style="margin-top:6px; color:#666">${escapeHtml(p.instructions || '')}</div>
+            `;
+            left.appendChild(meta);
+
+            const right = document.createElement('div');
+            right.className = 'pickup-right';
+
+            const status = document.createElement('div');
+            status.className = 'status-badge ' + (((p.status || 'scheduled') === 'completed') ? 'status-completed' : 'status-scheduled');
+            status.textContent = (p.status ? p.status.charAt(0).toUpperCase() + p.status.slice(1) : 'Scheduled');
+            right.appendChild(status);
+
+            const when = document.createElement('div');
+            when.style.color = '#666';
+            when.style.marginTop = '8px';
+            when.textContent = new Date(p.createdAt || Date.now()).toLocaleString();
+            right.appendChild(when);
+
+            // show time until scheduled or indicate due/left
+            const scheduleInfo = document.createElement('div');
+            scheduleInfo.style.marginTop = '8px';
+            scheduleInfo.style.color = '#555';
+            (function(){
+                if (p.status === 'completed') {
+                    scheduleInfo.textContent = 'Pickup completed';
+                } else if (p.preferredDate) {
+                    const pd = new Date(p.preferredDate);
+                    if (p.preferredTime) {
+                        const [hh, mm] = (p.preferredTime || '').split(':').map(x => Number(x));
+                        if (!Number.isNaN(hh)) pd.setHours(hh);
+                        if (!Number.isNaN(mm)) pd.setMinutes(mm);
+                    } else pd.setHours(0,0,0,0);
+
+                    const now = new Date();
+                    if (pd > now) {
+                        // time left
+                        const diff = Math.max(0, pd - now);
+                        const days = Math.floor(diff / (24*3600*1000));
+                        const hours = Math.floor((diff % (24*3600*1000)) / (3600*1000));
+                        const mins = Math.floor((diff % (3600*1000)) / (60*1000));
+                        let text = 'Time left: ';
+                        if (days) text += `${days}d `;
+                        if (hours) text += `${hours}h `;
+                        if (!days && !hours) text += `${mins}m `;
+                        scheduleInfo.textContent = text + ` (scheduled: ${pd.toLocaleString()})`;
+                    } else {
+                        scheduleInfo.textContent = 'Scheduled time passed — will be auto-completed shortly';
+                    }
+                } else {
+                    scheduleInfo.textContent = 'No preferred time set';
+                }
+            })();
+            right.appendChild(scheduleInfo);
+
+
+
+            card.appendChild(left);
+            card.appendChild(right);
+            listEl.appendChild(card);
+
+            if (p.lat && p.lng) {
+                const m = L.marker([p.lat, p.lng]).addTo(map).bindPopup(`<strong>${escapeHtml(p.device || '')}</strong><br/>${escapeHtml(p.name || '')}`);
+                markers.push(m);
+            }
+        });
+
+        if (markers.length) {
+            const g = L.featureGroup(markers);
+            map.fitBounds(g.getBounds().pad(0.3));
+        }
+
+        // if a created pickup was passed in the URL, scroll to and briefly highlight it
+        if (pickupId) {
+            const el = document.getElementById('pickup-' + pickupId);
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                el.style.transition = 'box-shadow 0.3s ease';
+                el.style.boxShadow = '0 0 0 3px rgba(10,138,47,0.18)';
+                setTimeout(() => { el.style.boxShadow = 'none'; }, 3500);
+            }
+        }
+    })();
+
+    // Reload page when navigating back/forward (handles Edge bfcache) so content is fresh
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) { window.location.reload(); return; }
+        try {
+            const perf = window.performance;
+            if (perf && perf.getEntriesByType) {
+                const nav = perf.getEntriesByType('navigation')[0];
+                if (nav && nav.type === 'back_forward') window.location.reload();
+            } else if (perf && perf.navigation && perf.navigation.type === 2) {
+                window.location.reload();
+            }
+        } catch (e) {}
+    });
+    </script>
+</body>
+</html>
